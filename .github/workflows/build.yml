@@ -1,0 +1,93 @@
+name: Build
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Проверка наличия всех файлов проекта
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          MANIFEST="tools/src_manifest.txt"
+
+          if [ ! -f "$MANIFEST" ]; then
+            echo "::error::Не найден файл $MANIFEST"
+            exit 1
+          fi
+
+          missing=0
+
+          while IFS= read -r f || [ -n "$f" ]; do
+            [ -z "$f" ] && continue
+
+            if [ ! -f "$f" ]; then
+              echo "::error::Нет файла: $f"
+              missing=1
+            fi
+          done < "$MANIFEST"
+
+          if [ "$missing" -ne 0 ]; then
+            echo "::error::Часть файлов не загружена в репозиторий. Добавь недостающие файлы и запусти сборку снова."
+            exit 1
+          fi
+
+          echo "Все файлы проекта найдены."
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.5'
+
+      - name: Build project
+        run: gradle build
+
+      - name: Проверка JAR
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          JAR="build/libs/sonicexe-7.4.1.jar"
+
+          if [ ! -f "$JAR" ]; then
+            echo "::error::JAR-файл не найден: $JAR"
+            exit 1
+          fi
+
+          if ! unzip -l "$JAR" | grep -q "fabric.mod.json"; then
+            echo "::error::В JAR отсутствует fabric.mod.json"
+            exit 1
+          fi
+
+          if ! unzip -l "$JAR" | grep -q "dev/sonicexe/SonicExeMod.class"; then
+            echo "::error::В JAR отсутствует класс SonicExeMod"
+            exit 1
+          fi
+
+          TEXTURES=$(unzip -l "$JAR" | grep -c 'assets/sonicexe/textures/item/.*png' || true)
+
+          echo "Количество текстур предметов в JAR: $TEXTURES"
+          echo "Проверка JAR завершена успешно."
+
+          unzip -l "$JAR" | tail -1
+
+      - name: Upload JAR artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonicexe-jar
+          path: build/libs/sonicexe-7.4.1.jar
+          if-no-files-found: error
